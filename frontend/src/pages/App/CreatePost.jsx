@@ -1,34 +1,53 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
 import { useAuth } from '../../hooks/CustomLoginHook.jsx';
+import { createPost, resetPublishSuccess } from '../../features/post/postSlice.js';
 import {
   PenSparkIcon,
   ImageIcon,
   SparklesIcon,
-  CloseIcon
+  CloseIcon,
 } from '../../components/ui/Icons.jsx';
 import TiptapEditor from '../../components/editor/TiptapEditor.jsx';
 
 const quickTags = ['#DesignSystems', '#UXObsidian', '#AIRevolution', '#NextJS16', '#SpatialWeb', '#ZenoExclusive'];
 
 const CreatePost = () => {
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const { user, getToken } = useAuth();
+  const { profile } = useSelector((state) => state.user);
+  const { isPublishing, publishSuccess, error: postError } = useSelector((state) => state.posts);
+
   const [content, setContent] = useState('');
   const [editorInstance, setEditorInstance] = useState(null);
   const [audience, setAudience] = useState('Everyone');
   const [activeTab, setActiveTab] = useState('text');
   const [pollOptions, setPollOptions] = useState(['Yes, high contrast', 'Prefer subtle elevations']);
   const [hasImage, setHasImage] = useState(false);
-  const [isPublishing, setIsPublishing] = useState(false);
-  const [published, setPublished] = useState(false);
+  const [imageUrl, setImageUrl] = useState('');
 
-  const displayName = user?.fullName || user?.username || 'Creator';
-  const displayHandle = user?.primaryEmailAddress?.emailAddress
+  const displayName = profile?.fullName || user?.fullName || 'Creator';
+  const displayHandle = profile?.username
+    ? `@${profile.username}`
+    : user?.primaryEmailAddress?.emailAddress
     ? `@${user.primaryEmailAddress.emailAddress.split('@')[0]}`
     : '@zeno_creator';
 
   const charLimit = 280;
   const charsRemaining = charLimit - content.length;
   const charPercentage = Math.min(100, Math.max(0, (content.length / charLimit) * 100));
+
+  // Reset publish state after 3 seconds
+  useEffect(() => {
+    if (publishSuccess) {
+      const timer = setTimeout(() => {
+        dispatch(resetPublishSuccess());
+      }, 3500);
+      return () => clearTimeout(timer);
+    }
+  }, [publishSuccess, dispatch]);
 
   const handleAddTag = (tag) => {
     if (editorInstance) {
@@ -38,19 +57,48 @@ const CreatePost = () => {
     }
   };
 
-  const handlePublish = () => {
+  const handlePublish = async () => {
     if (!content.trim() && !hasImage) return;
-    setIsPublishing(true);
-    setTimeout(() => {
-      setIsPublishing(false);
-      setPublished(true);
+
+    try {
+      const token = await getToken();
+      if (!token) {
+        navigate('/login');
+        return;
+      }
+
+      const postData = {
+        content: content.trim(),
+        audience,
+        imageUrl: hasImage ? (imageUrl || 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=1000') : undefined,
+        poll:
+          activeTab === 'poll'
+            ? {
+                question: 'Community Poll',
+                options: pollOptions.filter((opt) => opt.trim()),
+              }
+            : undefined,
+        wave:
+          activeTab === 'wave'
+            ? {
+                duration: '01:24',
+                waveform: [40, 65, 85, 30, 95, 70, 50, 80, 100, 60, 45, 90, 75, 40, 60, 85, 30, 90, 50],
+              }
+            : undefined,
+      };
+
+      await dispatch(createPost({ token, postData })).unwrap();
+
       setContent('');
       if (editorInstance) {
         editorInstance.commands.clearContent();
       }
       setHasImage(false);
-      setTimeout(() => setPublished(false), 3000);
-    }, 600);
+      setImageUrl('');
+      setActiveTab('text');
+    } catch (err) {
+      console.error('Failed to publish post:', err);
+    }
   };
 
   return (
@@ -84,13 +132,24 @@ const CreatePost = () => {
         </div>
       </div>
 
+      {postError && (
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center gap-2">
+          <span>⚠️</span>
+          <span>{typeof postError === 'string' ? postError : 'Error publishing post'}</span>
+        </div>
+      )}
+
       {/* Main Composer Box */}
       <div className="bg-zinc-900/60 border border-white/5 rounded-2xl p-4 sm:p-6 shadow-2xl backdrop-blur-md flex flex-col gap-5 min-w-0">
         {/* Author row */}
         <div className="flex items-center gap-3">
           <div className="relative shrink-0">
-            {user?.imageUrl ? (
-              <img src={user.imageUrl} alt={displayName} className="w-10 h-10 rounded-full object-cover ring-1 ring-white/10" />
+            {profile?.avatar || user?.imageUrl ? (
+              <img
+                src={profile?.avatar || user.imageUrl}
+                alt={displayName}
+                className="w-10 h-10 rounded-full object-cover ring-1 ring-white/10"
+              />
             ) : (
               <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm">
                 {displayName.charAt(0).toUpperCase()}
@@ -121,13 +180,16 @@ const CreatePost = () => {
         {hasImage && (
           <div className="relative rounded-xl overflow-hidden border border-white/10 max-h-72 group">
             <img
-              src="https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=1000&auto=format&fit=crop&q=80"
+              src={imageUrl || 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=1000&auto=format&fit=crop&q=80'}
               alt="Attached preview"
               className="w-full h-56 object-cover"
             />
             <button
               type="button"
-              onClick={() => setHasImage(false)}
+              onClick={() => {
+                setHasImage(false);
+                setImageUrl('');
+              }}
               className="absolute top-3 right-3 p-1.5 rounded-full bg-black/70 hover:bg-black text-white backdrop-blur-md transition cursor-pointer"
               aria-label="Remove image"
             >
@@ -240,8 +302,9 @@ const CreatePost = () => {
             <button
               type="button"
               onClick={() => setHasImage(!hasImage)}
-              className={`p-2 rounded-lg transition cursor-pointer ${hasImage ? 'bg-indigo-500/20 text-indigo-400' : 'text-zinc-400 hover:text-white hover:bg-white/5'
-                }`}
+              className={`p-2 rounded-lg transition cursor-pointer ${
+                hasImage ? 'bg-indigo-500/20 text-indigo-400' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+              }`}
               title="Attach media"
             >
               <ImageIcon className="w-5 h-5" />
@@ -250,8 +313,9 @@ const CreatePost = () => {
             <button
               type="button"
               onClick={() => setActiveTab(activeTab === 'poll' ? 'text' : 'poll')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${activeTab === 'poll' ? 'bg-indigo-500/20 text-indigo-400' : 'text-zinc-400 hover:text-white hover:bg-white/5'
-                }`}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                activeTab === 'poll' ? 'bg-indigo-500/20 text-indigo-400' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+              }`}
             >
               📊 Poll
             </button>
@@ -259,8 +323,9 @@ const CreatePost = () => {
             <button
               type="button"
               onClick={() => setActiveTab(activeTab === 'wave' ? 'text' : 'wave')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${activeTab === 'wave' ? 'bg-indigo-500/20 text-indigo-400' : 'text-zinc-400 hover:text-white hover:bg-white/5'
-                }`}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                activeTab === 'wave' ? 'bg-indigo-500/20 text-indigo-400' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+              }`}
             >
               ⚡ Wave
             </button>
@@ -298,18 +363,31 @@ const CreatePost = () => {
               type="button"
               onClick={handlePublish}
               disabled={isPublishing || (!content.trim() && !hasImage)}
-              className="px-5 py-2.5 rounded-full bg-gradient-to-r from-indigo-500 via-purple-600 to-indigo-600 hover:brightness-110 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold tracking-wide shadow-lg shadow-indigo-600/30 transition cursor-pointer"
+              className="px-5 py-2.5 rounded-full bg-gradient-to-r from-indigo-500 via-purple-600 to-indigo-600 hover:brightness-110 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold tracking-wide shadow-lg shadow-indigo-600/30 transition cursor-pointer flex items-center gap-1.5"
             >
-              {isPublishing ? 'Publishing...' : 'Publish Post ⚡'}
+              {isPublishing ? (
+                <>
+                  <span className="w-3.5 h-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                  Publishing...
+                </>
+              ) : (
+                'Publish Post ⚡'
+              )}
             </button>
           </div>
         </div>
 
         {/* Feedback Banner */}
-        {published && (
-          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-medium flex items-center justify-between">
-            <span>✨ Post published to Zeno successfully!</span>
-            <span>View feed →</span>
+        {publishSuccess && (
+          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-medium flex items-center justify-between animate-fade-in">
+            <span>✨ Post published to Zeno feed successfully!</span>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="underline cursor-pointer font-semibold"
+            >
+              View in feed →
+            </button>
           </div>
         )}
       </div>

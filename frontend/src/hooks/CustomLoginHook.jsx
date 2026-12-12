@@ -1,5 +1,11 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect } from "react";
 import { useAuth as useClerkAuth, useUser, useClerk } from "@clerk/react";
+import { useDispatch, useSelector } from "react-redux";
+import {
+  fetchUserProfile,
+  clearUserProfile,
+  signInUser,
+} from "../features/user/userSlice.js";
 
 const AuthContext = createContext();
 
@@ -7,9 +13,67 @@ const AuthProvider = ({ children }) => {
   const { isSignedIn, isLoaded, userId, sessionId, getToken } = useClerkAuth();
   const { user } = useUser();
   const { signOut } = useClerk();
+  const dispatch = useDispatch();
+
+  // Select backend profile and status from Redux
+  const {
+    profile: backendProfile,
+    isLoading: isProfileLoading,
+    isUpdating,
+    error: profileError,
+  } = useSelector((state) => state.user);
 
   const isUserLogin = Boolean(isSignedIn);
   const isLoading = !isLoaded;
+
+  // Auto-sync authenticated user with backend and Redux store
+  useEffect(() => {
+    let isMounted = true;
+
+    const syncUserWithBackend = async () => {
+      if (isSignedIn) {
+        try {
+          const token = await getToken();
+          if (token && isMounted) {
+            // First attempt to fetch the profile from backend
+            dispatch(fetchUserProfile(token))
+              .unwrap()
+              .catch(async () => {
+                // If profile doesn't exist yet, auto signin/provision in backend
+                if (isMounted) {
+                  const email = user?.primaryEmailAddress?.emailAddress;
+                  const fullName = user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim();
+                  const avatar = user?.imageUrl;
+                  dispatch(
+                    signInUser({
+                      token,
+                      userData: {
+                        email,
+                        fullName,
+                        avatar,
+                        username: user?.username || (email ? email.split('@')[0] : undefined),
+                      },
+                    })
+                  );
+                }
+              });
+          }
+        } catch (err) {
+          console.warn("Could not sync profile token with Redux:", err?.message);
+        }
+      } else {
+        dispatch(clearUserProfile());
+      }
+    };
+
+    if (isLoaded) {
+      syncUserWithBackend();
+    }
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isSignedIn, isLoaded, getToken, dispatch, user]);
 
   // Getting if user is logged in or not
   const getIsUserLogin = () => {
@@ -19,6 +83,7 @@ const AuthProvider = ({ children }) => {
   // Function for Toggling user to change the user Login -> Logout state
   const toggleLoginUser = async () => {
     if (isSignedIn) {
+      dispatch(clearUserProfile());
       await signOut();
     }
   };
@@ -59,10 +124,14 @@ const AuthProvider = ({ children }) => {
         isLoading,
         isSignedIn: isUserLogin,
         user,
+        backendProfile,
+        isProfileLoading,
+        isUpdating,
+        profileError,
         userId,
         sessionId,
         getToken,
-        signOut,
+        signOut: toggleLoginUser,
         getIsUserLogin,
         toggleLoginUser,
       }}
